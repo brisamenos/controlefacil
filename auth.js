@@ -37,6 +37,16 @@ function criarSessao(userId, lembrar, req) {
 
 function encerrarSessoes(userId) { db.prepare('DELETE FROM sessions WHERE user_id = ?').run(userId); }
 
+// Plano do administrador: acesso_ate é o último dia em que ele pode entrar (horário de Brasília)
+function acessoVencido(u) {
+  if (!u || u.role !== 'admin' || !u.acesso_ate) return false;
+  return u.acesso_ate < new Date().toLocaleDateString('sv-SE', { timeZone: 'America/Sao_Paulo' });
+}
+function msgVencido(u) {
+  const [a, m, d] = String(u.acesso_ate).split('-');
+  return 'Seu acesso venceu em ' + d + '/' + m + '/' + a + '. Fale com o administrador do sistema para renovar.';
+}
+
 function negar(res, status, msg) { return res.status(status).json({ erro: msg, auth: status === 401 }); }
 
 function autenticar(req, res, next) {
@@ -50,6 +60,7 @@ function autenticar(req, res, next) {
     return negar(res, 401, 'Sessão expirada. Entre novamente.');
   }
   if (!s.ativo) { encerrarSessoes(s.id); return negar(res, 401, 'Seu acesso está bloqueado. Fale com o administrador do sistema.'); }
+  if (acessoVencido(s)) { encerrarSessoes(s.id); return negar(res, 401, msgVencido(s)); }
   const { senha_hash, expira_em, ...u } = s;
   u.permissoes = lerPermissoes(u.permissoes);
   req.user = u;
@@ -62,5 +73,5 @@ const somenteAdmin = (req, res, next) => req.user.role === 'admin' ? next() : ne
 const exigir = perm => (req, res, next) => (req.user.permissoes && req.user.permissoes[perm]) ? next()
   : negar(res, 403, 'Você não tem permissão para esta função.');
 
-module.exports = { PERMISSOES, PERMISSOES_PADRAO, lerPermissoes, bloqueado, falhou, acertou, criarSessao, encerrarSessoes,
+module.exports = { acessoVencido, msgVencido, PERMISSOES, PERMISSOES_PADRAO, lerPermissoes, bloqueado, falhou, acertou, criarSessao, encerrarSessoes,
                    autenticar, somenteSuper, somenteAdmin, exigir };

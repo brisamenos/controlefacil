@@ -13,12 +13,20 @@ const telegram = require('./telegram');
 
 router.use(A.autenticar, A.somenteSuper);
 
+const dataOuNull = v => /^\d{4}-\d{2}-\d{2}$/.test(String(v || '')) ? String(v) : null;
+const somaData = (iso, dias, meses) => {
+  const d = new Date(iso + 'T12:00:00Z');
+  if (meses) { const dia = d.getUTCDate(); d.setUTCDate(1); d.setUTCMonth(d.getUTCMonth() + meses);
+    const ult = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0)).getUTCDate(); d.setUTCDate(Math.min(dia, ult)); }
+  if (dias) d.setUTCDate(d.getUTCDate() + dias);
+  return d.toISOString().slice(0, 10);
+};
 const intOuNull = v => (v === '' || v === null || v === undefined) ? null : Math.max(0, Math.floor(Number(v)) || 0);
 
 function resumoAdmins() {
   return db.prepare(`
     SELECT u.id, u.nome, u.email, u.usuario, u.telefone, u.ativo, u.permissoes, u.limite_clientes, u.limite_registros,
-           u.observacoes, u.ultimo_acesso, u.criado_em,
+           u.observacoes, u.acesso_ate, u.ultimo_acesso, u.criado_em,
            (SELECT COUNT(*) FROM clients c WHERE c.admin_id = u.id) AS clientes,
            (SELECT COUNT(*) FROM records r WHERE r.admin_id = u.id AND r.status <> 'cancelado') AS registros,
            (SELECT COALESCE(SUM(total),0) FROM records r WHERE r.admin_id = u.id AND r.status <> 'cancelado') AS movimentado,
@@ -39,6 +47,8 @@ router.get('/dashboard', (req, res) => {
   res.json({
     total_admins: admins.length,
     admins_ativos: admins.filter(a => a.ativo).length,
+    admins_vencidos: admins.filter(a => a.acesso_ate && a.acesso_ate < hoje()).length,
+    admins_vencendo: admins.filter(a => a.acesso_ate && a.acesso_ate >= hoje() && a.acesso_ate <= (() => { const d = new Date(hoje() + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + 7); return d.toISOString().slice(0, 10); })()).length,
     total_clientes: db.prepare('SELECT COUNT(*) c FROM clients').get().c,
     total_registros: db.prepare(`SELECT COUNT(*) c FROM records WHERE status <> 'cancelado'`).get().c,
     total_movimentado: db.prepare(`SELECT COALESCE(SUM(total),0) v FROM records WHERE status <> 'cancelado'`).get().v,
@@ -70,12 +80,12 @@ router.post('/admins', (req, res) => {
   const e = validarAdmin(b);
   if (e) return res.status(400).json({ erro: e });
   if (String(b.senha || '').length < 6) return res.status(400).json({ erro: 'A senha precisa ter pelo menos 6 caracteres.' });
-  const info = db.prepare(`INSERT INTO users (role, nome, email, usuario, telefone, senha_hash, ativo, permissoes, limite_clientes, limite_registros, observacoes)
-                           VALUES ('admin', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+  const info = db.prepare(`INSERT INTO users (role, nome, email, usuario, telefone, senha_hash, ativo, permissoes, limite_clientes, limite_registros, observacoes, acesso_ate)
+                           VALUES ('admin', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
     .run(String(b.nome).trim(), String(b.email || '').trim().toLowerCase() || null, String(b.usuario || '').trim().toLowerCase() || null,
          b.telefone || null, bcrypt.hashSync(String(b.senha), 10), b.ativo === false || b.ativo === 0 ? 0 : 1,
          JSON.stringify(A.lerPermissoes(JSON.stringify(b.permissoes || {}))),
-         intOuNull(b.limite_clientes), intOuNull(b.limite_registros), b.observacoes || null);
+         intOuNull(b.limite_clientes), intOuNull(b.limite_registros), b.observacoes || null, dataOuNull(b.acesso_ate));
   garantirModelos(info.lastInsertRowid);
   auditar(req, 'admin_criado', 'users', info.lastInsertRowid, { nome: b.nome, email: b.email, usuario: b.usuario }, info.lastInsertRowid);
   res.json({ id: info.lastInsertRowid });
@@ -93,7 +103,7 @@ router.get('/admins/:id', (req, res) => {
     FROM records r JOIN clients c ON c.id = r.client_id WHERE r.admin_id = ? ORDER BY r.criado_em DESC LIMIT 30`).all(a.id);
   const pendente = db.prepare(`SELECT COALESCE(SUM(i.valor - i.valor_pago),0) v FROM installments i JOIN records r ON r.id = i.record_id AND r.status='ativo'
                                WHERE i.admin_id = ? AND i.status IN ('pendente','parcial')`).get(a.id).v;
-  res.json({ ...a, pendente, movimentos, registros });
+  res.json({ ...a, pendente, movimentos, registros_lista: registros });
 });
 
 router.put('/admins/:id', (req, res) => {
@@ -104,12 +114,13 @@ router.put('/admins/:id', (req, res) => {
   const e = validarAdmin(b, id);
   if (e) return res.status(400).json({ erro: e });
   const ativo = b.ativo === false || b.ativo === 0 ? 0 : 1;
-  db.prepare(`UPDATE users SET nome=?, email=?, usuario=?, telefone=?, ativo=?, permissoes=?, limite_clientes=?, limite_registros=?, observacoes=?, atualizado_em=? WHERE id=?`)
+  const acesso = 'acesso_ate' in b ? dataOuNull(b.acesso_ate) : atual.acesso_ate;
+  db.prepare(`UPDATE users SET nome=?, email=?, usuario=?, telefone=?, ativo=?, permissoes=?, limite_clientes=?, limite_registros=?, observacoes=?, acesso_ate=?, atualizado_em=? WHERE id=?`)
     .run(String(b.nome).trim(), String(b.email || '').trim().toLowerCase() || null, String(b.usuario || '').trim().toLowerCase() || null,
          b.telefone || null, ativo, JSON.stringify(A.lerPermissoes(JSON.stringify(b.permissoes || {}))),
-         intOuNull(b.limite_clientes), intOuNull(b.limite_registros), b.observacoes || null, new Date().toISOString(), id);
+         intOuNull(b.limite_clientes), intOuNull(b.limite_registros), b.observacoes || null, acesso, new Date().toISOString(), id);
   if (!ativo) A.encerrarSessoes(id);
-  auditar(req, 'admin_editado', 'users', id, { antes: { nome: atual.nome, ativo: atual.ativo }, depois: { nome: b.nome, ativo } }, id);
+  auditar(req, 'admin_editado', 'users', id, { antes: { nome: atual.nome, ativo: atual.ativo, acesso_ate: atual.acesso_ate }, depois: { nome: b.nome, ativo, acesso_ate: acesso } }, id);
   res.json({ ok: true });
 });
 
@@ -121,6 +132,27 @@ router.post('/admins/:id/status', (req, res) => {
   if (!ativo) A.encerrarSessoes(id);
   auditar(req, ativo ? 'admin_ativado' : 'admin_bloqueado', 'users', id, null, id);
   res.json({ ok: true });
+});
+
+// Renovar o acesso: soma o período a partir do vencimento atual (ou de hoje, se já venceu)
+router.post('/admins/:id/renovar', (req, res) => {
+  const id = Number(req.params.id);
+  const a = db.prepare(`SELECT id, nome, ativo, acesso_ate FROM users WHERE id = ? AND role = 'admin'`).get(id);
+  if (!a) return res.status(404).json({ erro: 'Administrador não encontrado.' });
+  const b = req.body || {}, h = hoje();
+  let novo;
+  if (b.sem_vencimento) novo = null;
+  else if (b.data) { novo = dataOuNull(b.data); if (!novo) return res.status(400).json({ erro: 'Data inválida.' }); }
+  else {
+    const dias = Math.floor(Number(b.dias) || 0), meses = Math.floor(Number(b.meses) || 0);
+    if (dias <= 0 && meses <= 0) return res.status(400).json({ erro: 'Escolha o período da renovação.' });
+    const base = a.acesso_ate && a.acesso_ate >= h ? a.acesso_ate : h;
+    novo = somaData(base, dias, meses);
+  }
+  if (novo && novo < h) return res.status(400).json({ erro: 'A nova data já passou. Escolha uma data a partir de hoje.' });
+  db.prepare(`UPDATE users SET acesso_ate = ?, ativo = 1, atualizado_em = ? WHERE id = ?`).run(novo, new Date().toISOString(), id);
+  auditar(req, 'admin_renovado', 'users', id, { de: a.acesso_ate || null, para: novo, reativado: !a.ativo }, id);
+  res.json({ ok: true, acesso_ate: novo });
 });
 
 router.post('/admins/:id/senha', (req, res) => {

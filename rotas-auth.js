@@ -21,13 +21,14 @@ router.post('/login', (req, res) => {
     return res.status(401).json({ erro: 'Usuário ou senha incorretos.' });
   }
   if (!u.ativo) return res.status(403).json({ erro: 'Seu acesso está bloqueado. Fale com o administrador do sistema.' });
+  if (A.acessoVencido(u)) return res.status(403).json({ erro: A.msgVencido(u) });
 
   A.acertou(chave);
   db.prepare('UPDATE users SET ultimo_acesso = ? WHERE id = ?').run(new Date().toISOString(), u.id);
   const sessao = A.criarSessao(u.id, !!req.body.lembrar, req);
   req.user = u;
   auditar(req, 'login', 'users', u.id, null, u.role === 'admin' ? u.id : null);
-  res.json({ ...sessao, usuario: { id: u.id, nome: u.nome, role: u.role, permissoes: A.lerPermissoes(u.permissoes) } });
+  res.json({ ...sessao, usuario: { id: u.id, nome: u.nome, role: u.role, permissoes: A.lerPermissoes(u.permissoes), acesso_ate: u.acesso_ate || null } });
 });
 
 router.post('/esqueci', (req, res) => {
@@ -46,8 +47,8 @@ router.post('/esqueci', (req, res) => {
 router.use(A.autenticar);
 
 router.get('/me', (req, res) => {
-  const { id, nome, role, email, usuario, telefone, permissoes } = req.user;
-  res.json({ id, nome, role, email, usuario, telefone, permissoes });
+  const { id, nome, role, email, usuario, telefone, permissoes, acesso_ate } = req.user;
+  res.json({ id, nome, role, email, usuario, telefone, permissoes, acesso_ate: acesso_ate || null });
 });
 
 router.post('/logout', (req, res) => {

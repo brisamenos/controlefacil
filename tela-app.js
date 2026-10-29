@@ -47,10 +47,11 @@ function desenharEstrutura() {
         <nav class="nav">${novo}${itens.map(m => `<a href="${m.h}" data-rota="${m.h}">${I[m.i]}${m.t}</a>`).join('')}</nav>
         <div class="lateral-rodape"><strong>${esc(u.nome)}</strong>${sup ? 'Super Admin' : 'Administrador'}<br><button id="sair">Sair</button></div>
       </aside>
-      <main class="principal"><div class="conteudo" id="pagina"></div></main>
+      <main class="principal"><div class="conteudo" id="aviso-plano" style="padding-bottom:0" hidden></div><div class="conteudo" id="pagina"></div></main>
       <nav class="barra-inferior">${inferior}</nav>
     </div>`;
   document.getElementById('sair').onclick = sair;
+  avisoPlano();
   GET('/publico').then(p => { if (p.sistema_nome) { document.getElementById('marca-nome').textContent = p.sistema_nome; document.title = p.sistema_nome; } }).catch(() => {});
   document.getElementById('bi-mais').onclick = () => {
     const extras = sup ? itens.slice(4) : itens.filter(m => !['#/inicio', '#/cobrancas', '#/clientes'].includes(m.h));
@@ -162,11 +163,22 @@ function telaLogin() {
   }).catch(() => {});
 }
 
+// Aviso para o administrador quando o acesso estiver perto de vencer
+function avisoPlano() {
+  const u = Sessao.usuario, box = document.getElementById('aviso-plano');
+  if (!box || !u || u.role !== 'admin' || !u.acesso_ate) { if (box) box.hidden = true; return; }
+  const n = Math.round((new Date(u.acesso_ate + 'T12:00:00Z') - new Date(hojeISO() + 'T12:00:00Z')) / 864e5);
+  if (n > 7) { box.hidden = true; return; }
+  box.innerHTML = `<div class="aviso" style="margin:0">⏰ Seu acesso ${n <= 0 ? 'vence <b>hoje</b>' : 'vence em <b>' + n + (n === 1 ? ' dia' : ' dias') + '</b> (' + dataBR(u.acesso_ate) + ')'}. Fale com o administrador do sistema para renovar.</div>`;
+  box.hidden = false;
+}
+
 async function iniciar() {
   if (Sessao.token) {
     try {
       const me = await GET('/auth/me');
-      Sessao.atualizarUsuario({ id: me.id, nome: me.nome, role: me.role, permissoes: me.permissoes });
+      Sessao.atualizarUsuario({ id: me.id, nome: me.nome, role: me.role, permissoes: me.permissoes, acesso_ate: me.acesso_ate || null });
+      avisoPlano();
     } catch (e) { if (!Sessao.token) return telaLogin(); }
   }
   window.addEventListener('hashchange', () => { fecharModal(); rotear(); });

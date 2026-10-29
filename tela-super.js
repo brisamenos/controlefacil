@@ -6,19 +6,70 @@ const PERM_NOMES = { clientes: 'Clientes', registros: 'Registros', pagamentos: '
 
 function seloAtivo(a) { return a.ativo ? '<span class="selo s-pago">Ativo</span>' : '<span class="selo s-atrasado">Bloqueado</span>'; }
 
+// Validade do acesso (plano) do administrador
+function diasAte(iso) { return Math.round((new Date(iso + 'T12:00:00Z') - new Date(hojeISO() + 'T12:00:00Z')) / 864e5); }
+function seloPlano(a) {
+  if (!a.acesso_ate) return '<span class="selo s-cancelado">Sem vencimento</span>';
+  const n = diasAte(a.acesso_ate);
+  if (n < 0) return '<span class="selo s-atrasado">Venceu ' + dataBR(a.acesso_ate) + '</span>';
+  if (n === 0) return '<span class="selo s-hoje">Vence hoje</span>';
+  if (n <= 7) return '<span class="selo s-hoje">Vence em ' + n + (n === 1 ? ' dia' : ' dias') + '</span>';
+  return '<span class="selo s-pago">Até ' + dataBR(a.acesso_ate) + '</span>';
+}
+
+function renovarAdmin(id) {
+  const a = (window.__adm || {})[id] || {};
+  const h = hojeISO(), base = a.acesso_ate && a.acesso_ate >= h ? a.acesso_ate : h;
+  const somaMeses = (iso, m) => { const d = new Date(iso + 'T12:00:00Z'), dia = d.getUTCDate(); d.setUTCDate(1); d.setUTCMonth(d.getUTCMonth() + m);
+    const ult = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0)).getUTCDate(); d.setUTCDate(Math.min(dia, ult)); return d.toISOString().slice(0, 10); };
+  const OPC = [['d30', '+30 dias', { dias: 30 }, somaDias(base, 30)], ['m3', '+3 meses', { meses: 3 }, somaMeses(base, 3)],
+               ['m6', '+6 meses', { meses: 6 }, somaMeses(base, 6)], ['a1', '+1 ano', { meses: 12 }, somaMeses(base, 12)]];
+  let esc_ = 'd30';
+  const m = abrirModal({
+    titulo: 'Renovar acesso', subtitulo: esc(a.nome || ''),
+    corpo: `<p style="margin-top:0">${a.acesso_ate ? (a.acesso_ate < h ? 'O acesso <b>venceu em ' + dataBR(a.acesso_ate) + '</b>. A renovação conta a partir de hoje.' : 'O acesso vale <b>até ' + dataBR(a.acesso_ate) + '</b>. A renovação soma a partir dessa data.') : 'Este administrador está <b>sem vencimento</b>.'}</p>
+      <div class="chips" id="rv-opc">${OPC.map(o => `<button type="button" class="chip${o[0] === esc_ ? ' sel' : ''}" data-o="${o[0]}">${o[1]}</button>`).join('')}<button type="button" class="chip" data-o="data">Escolher data</button><button type="button" class="chip" data-o="sem">Sem vencimento</button></div>
+      <input class="entrada mt" type="date" id="rv-data" min="${h}" value="${somaDias(base, 30)}" hidden>
+      <div class="aviso info" id="rv-res" style="margin-bottom:0"></div>
+      ${a.ativo ? '' : '<p class="muted" style="margin-bottom:0;font-size:13px">Ele está bloqueado e será <b>ativado</b> ao renovar.</p>'}`,
+    rodape: '<button class="btn btn-claro" data-fechar>Voltar</button><button class="btn btn-verde" id="rv-ok">' + I.ok + ' Renovar</button>',
+  });
+  const $ = s => m.querySelector(s);
+  const atualizar = () => {
+    m.querySelectorAll('#rv-opc .chip').forEach(c => c.classList.toggle('sel', c.dataset.o === esc_));
+    $('#rv-data').hidden = esc_ !== 'data';
+    const o = OPC.find(x => x[0] === esc_);
+    $('#rv-res').innerHTML = esc_ === 'sem' ? 'O acesso fica <b>sem data para vencer</b>.' : 'O acesso passa a valer <b>até ' + dataBR(o ? o[3] : $('#rv-data').value) + '</b>.';
+  };
+  m.querySelectorAll('#rv-opc .chip').forEach(c => c.onclick = () => { esc_ = c.dataset.o; atualizar(); });
+  $('#rv-data').addEventListener('input', atualizar);
+  atualizar();
+  $('#rv-ok').onclick = async e => {
+    const o = OPC.find(x => x[0] === esc_);
+    const corpo = esc_ === 'sem' ? { sem_vencimento: true } : esc_ === 'data' ? { data: $('#rv-data').value } : o[2];
+    e.currentTarget.disabled = true;
+    try {
+      const r = await POST('/super/admins/' + id + '/renovar', corpo);
+      fecharModal(); toast(r.acesso_ate ? 'Acesso renovado até ' + dataBR(r.acesso_ate) + '.' : 'Acesso sem vencimento.', 'ok'); App.recarregar();
+    } catch (err) { falha(err); e.currentTarget.disabled = false; }
+  };
+}
+
 function tabelaAdmins(admins) {
   if (!admins.length) return '<div class="vazio">Nenhum administrador cadastrado.<br><button class="btn" onclick="modalAdmin()">Criar o primeiro</button></div>';
   window.__adm = Object.fromEntries(admins.map(a => [a.id, a]));
   return `<div class="tabela-wrap"><table class="tabela">
-    <tr><th>Administrador</th><th class="dir">Clientes</th><th class="dir">Registros</th><th>Status</th><th>Último acesso</th><th>Ações</th></tr>
+    <tr><th>Administrador</th><th class="dir">Clientes</th><th class="dir">Registros</th><th>Status</th><th>Acesso</th><th>Último acesso</th><th>Ações</th></tr>
     ${admins.map(a => `<tr>
       <td><a href="#/super/admin/${a.id}" class="forte" style="text-decoration:none">${esc(a.nome)}</a><div class="muted" style="font-size:12px">${esc(a.email || a.usuario || '')}</div></td>
       <td class="dir">${a.clientes}${a.limite_clientes != null ? '<span class="muted">/' + a.limite_clientes + '</span>' : ''}</td>
       <td class="dir">${a.registros}${a.limite_registros != null ? '<span class="muted">/' + a.limite_registros + '</span>' : ''}</td>
       <td>${seloAtivo(a)}</td>
+      <td style="white-space:nowrap">${seloPlano(a)}</td>
       <td style="white-space:nowrap">${a.ultimo_acesso ? dataHora(a.ultimo_acesso) : '<span class="muted">Nunca entrou</span>'}</td>
       <td><div class="acoes" style="flex-wrap:nowrap">
         <a class="btn btn-p btn-claro" href="#/super/admin/${a.id}">Ver</a>
+        <button class="btn btn-p btn-verde" onclick="renovarAdmin(${a.id})">Renovar</button>
         <button class="btn btn-p btn-claro" onclick="modalAdmin(window.__adm[${a.id}])">Editar</button>
         <button class="btn btn-p ${a.ativo ? 'btn-perigo' : 'btn-verde'}" onclick="alternarAdmin(${a.id}, ${a.ativo ? 0 : 1})">${a.ativo ? 'Bloquear' : 'Ativar'}</button>
         <button class="btn btn-p btn-claro" onclick="redefinirSenha(${a.id})">Senha</button>
@@ -40,6 +91,7 @@ function modalAdmin(a) {
       <div class="linha-campos">
         <div class="campo"><label>Limite de clientes</label><input class="entrada" name="limite_clientes" type="number" min="0" placeholder="Sem limite" value="${a.limite_clientes ?? ''}"></div>
         <div class="campo"><label>Limite de registros</label><input class="entrada" name="limite_registros" type="number" min="0" placeholder="Sem limite" value="${a.limite_registros ?? ''}"></div>
+        <div class="campo"><label>Acesso válido até</label><input class="entrada" name="acesso_ate" type="date" value="${esc(a.acesso_ate || '')}"><small>Vazio = sem vencimento.</small></div>
         <div class="campo"><label>Status</label><select class="entrada" name="ativo"><option value="1" ${a.ativo ? 'selected' : ''}>Ativo</option><option value="0" ${a.ativo ? '' : 'selected'}>Bloqueado</option></select></div></div>
       <span class="rotulo">Permissões</span>
       <div class="linha-campos" id="ad-perm">${Object.entries(PERM_NOMES).map(([k, v]) => `<label class="check"><input type="checkbox" data-perm="${k}" ${a.permissoes && a.permissoes[k] ? 'checked' : ''}> ${v}</label>`).join('')}</div>
@@ -80,6 +132,7 @@ Super.inicio = async el => {
   carregando(el);
   const d = await GET('/super/dashboard');
   el.innerHTML = `<div class="topo"><div><h1>Painel geral</h1><p>Visão de todos os administradores</p></div><button class="btn" onclick="modalAdmin()">${I.mais} Novo administrador</button></div>
+    ${d.admins_vencidos || d.admins_vencendo ? `<a class="aviso" style="display:block;text-decoration:none" href="#/super/admins">${d.admins_vencidos ? d.admins_vencidos + ' administrador(es) com acesso vencido' : ''}${d.admins_vencidos && d.admins_vencendo ? ' e ' : ''}${d.admins_vencendo ? d.admins_vencendo + ' vencendo nos próximos 7 dias' : ''}. Toque para renovar.</a>` : ''}
     ${d.notificacoes ? `<a class="aviso" style="display:block;text-decoration:none" href="#/super/avisos">Você tem ${d.notificacoes} aviso(s) novo(s), como pedidos de nova senha.</a>` : ''}
     <div class="grade grade-4">
       <div class="indicador"><span>Administradores</span><strong>${d.total_admins}</strong><small>${d.admins_ativos} ativo(s)</small></div>
@@ -106,8 +159,8 @@ Super.admin = async (el, id) => {
   const a = await GET('/super/admins/' + id);
   window.__adm = { [a.id]: a };
   el.innerHTML = `<button class="voltar" onclick="location.hash='#/super/admins'">${I.voltar} Administradores</button>
-    <div class="topo"><div><h1>${esc(a.nome)}</h1><div class="contato"><span>${esc(a.email || '')}</span>${a.usuario ? '<span>Usuário: ' + esc(a.usuario) + '</span>' : ''}${a.telefone ? '<span>' + esc(a.telefone) + '</span>' : ''}${seloAtivo(a)}</div></div>
-      <div class="acoes"><button class="btn btn-claro" onclick="modalAdmin(window.__adm[${a.id}])">Editar</button>
+    <div class="topo"><div><h1>${esc(a.nome)}</h1><div class="contato"><span>${esc(a.email || '')}</span>${a.usuario ? '<span>Usuário: ' + esc(a.usuario) + '</span>' : ''}${a.telefone ? '<span>' + esc(a.telefone) + '</span>' : ''}${seloAtivo(a)}${seloPlano(a)}</div></div>
+      <div class="acoes"><button class="btn btn-verde" onclick="renovarAdmin(${a.id})">Renovar acesso</button><button class="btn btn-claro" onclick="modalAdmin(window.__adm[${a.id}])">Editar</button>
       <button class="btn ${a.ativo ? 'btn-perigo' : 'btn-verde'}" onclick="alternarAdmin(${a.id}, ${a.ativo ? 0 : 1})">${a.ativo ? 'Bloquear' : 'Ativar'}</button>
       <button class="btn btn-claro" onclick="redefinirSenha(${a.id})">Redefinir senha</button>
       <button class="btn btn-perigo" onclick="excluirAdmin(${a.id}, ${esc(JSON.stringify(a.nome))})">Excluir</button></div></div>
@@ -122,15 +175,15 @@ Super.admin = async (el, id) => {
     <div class="grade grade-2 mt">
       <div class="painel"><h2 style="margin-bottom:8px">Últimos pagamentos</h2>${a.movimentos.length ? `<div class="tabela-wrap"><table class="tabela"><tr><th>Data</th><th>Cliente</th><th class="dir">Valor</th></tr>
         ${a.movimentos.map(m => `<tr><td>${dataBR(m.data_pagamento)}</td><td>${esc(m.cliente)}<div class="muted" style="font-size:12px">${esc(m.descricao)} · parc. ${m.numero} · ${esc(m.forma)}</div></td><td class="dir forte">${moeda(m.valor)}</td></tr>`).join('')}</table></div>` : '<div class="vazio">Nenhum pagamento ainda.</div>'}</div>
-      <div class="painel"><h2 style="margin-bottom:8px">Últimos registros</h2>${a.registros.length ? `<div class="tabela-wrap"><table class="tabela"><tr><th>Criado</th><th>Cliente</th><th class="dir">Total</th></tr>
-        ${a.registros.map(r => `<tr><td>${dataHora(r.criado_em).slice(0, 8)}</td><td>${esc(r.cliente)}<div class="muted" style="font-size:12px">${esc(r.descricao)} · ${r.status}</div></td><td class="dir forte">${moeda(r.total)}</td></tr>`).join('')}</table></div>` : '<div class="vazio">Nenhum registro ainda.</div>'}</div>
+      <div class="painel"><h2 style="margin-bottom:8px">Últimos registros</h2>${a.registros_lista.length ? `<div class="tabela-wrap"><table class="tabela"><tr><th>Criado</th><th>Cliente</th><th class="dir">Total</th></tr>
+        ${a.registros_lista.map(r => `<tr><td>${dataHora(r.criado_em).slice(0, 8)}</td><td>${esc(r.cliente)}<div class="muted" style="font-size:12px">${esc(r.descricao)} · ${r.status}</div></td><td class="dir forte">${moeda(r.total)}</td></tr>`).join('')}</table></div>` : '<div class="vazio">Nenhum registro ainda.</div>'}</div>
     </div>
     <div class="acoes mt"><a class="btn btn-claro" href="#/super/auditoria?admin=${a.id}">${I.hist} Ver histórico de atividades</a></div>`;
 };
 
 const ACOES_AUDIT = {
   login: 'Entrou no sistema', senha_alterada: 'Trocou a senha', senha_redefinida: 'Senha redefinida', admin_criado: 'Administrador criado',
-  admin_editado: 'Administrador editado', admin_bloqueado: 'Acesso bloqueado', admin_ativado: 'Acesso ativado', admin_excluido: 'Administrador excluído',
+  admin_editado: 'Administrador editado', admin_bloqueado: 'Acesso bloqueado', admin_ativado: 'Acesso ativado', admin_renovado: 'Acesso renovado', admin_excluido: 'Administrador excluído',
   cliente_criado: 'Cliente criado', cliente_editado: 'Cliente editado', cliente_excluido: 'Cliente excluído',
   registro_criado: 'Registro criado', registro_editado: 'Registro editado', registro_cancelado: 'Registro cancelado',
   registro_abatido: 'Valor abatido', registro_renegociado: 'Dívida renegociada',

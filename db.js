@@ -25,6 +25,7 @@ CREATE TABLE IF NOT EXISTS users (
   limite_clientes  INTEGER DEFAULT NULL,
   limite_registros INTEGER DEFAULT NULL,
   observacoes      TEXT,
+  acesso_ate       TEXT,
   ultimo_acesso    TEXT,
   criado_em        TEXT NOT NULL DEFAULT (datetime('now')),
   atualizado_em    TEXT
@@ -182,6 +183,13 @@ CREATE TABLE IF NOT EXISTS settings (
 `;
 db.exec(ESQUEMA);
 
+// Colunas novas em bancos que já existiam
+function garantirColunas() {
+  const tem = (t, c) => db.prepare(`PRAGMA table_info(${t})`).all().some(x => x.name === c);
+  if (!tem('users', 'acesso_ate')) db.exec(`ALTER TABLE users ADD COLUMN acesso_ate TEXT`); // último dia de acesso (AAAA-MM-DD); vazio = sem vencimento
+}
+garantirColunas();
+
 
 // ── Super Admin inicial ─────────────────────────────────────────────────────
 if (!db.prepare(`SELECT 1 FROM users WHERE role='superadmin' LIMIT 1`).get()) {
@@ -192,6 +200,6 @@ if (!db.prepare(`SELECT 1 FROM users WHERE role='superadmin' LIMIT 1`).get()) {
 }
 
 // Recria tabelas que faltarem (usado depois de importar um backup)
-function garantirEsquema() { db.exec(ESQUEMA); }
+function garantirEsquema() { db.exec(ESQUEMA); garantirColunas(); }
 
 module.exports = { db, DB_PATH, garantirEsquema };
