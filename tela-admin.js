@@ -286,6 +286,17 @@ Admin.cobrancas = async el => {
     ['q', 'de', 'ate', 'status', 'descricao', 'forma'].forEach(k => { if (estado[k]) p.set(k, estado[k]); });
     carregando($('#cb-lista'));
     try {
+      // Na aba "Hoje", as parcelas vencidas continuam aparecendo (em cima) até serem pagas
+      if (estado.aba === 'hoje') {
+        const pa = new URLSearchParams(p); pa.set('aba', 'atrasadas');
+        const [r, ra] = await Promise.all([GET('/parcelas?' + p), GET('/parcelas?' + pa)]);
+        const qtd = r.quantidade + ra.quantidade, tot = (r.total || 0) + (ra.total || 0);
+        $('#cb-resumo').textContent = qtd + (qtd === 1 ? ' parcela · ' : ' parcelas · ') + moeda(tot) + (ra.quantidade ? ' · ' + ra.quantidade + ' em atraso' : '');
+        const sec = (tit, lista) => lista.length ? `<div class="rotulo" style="margin:10px 0 4px">${tit}</div>` + lista.map(x => linhaCobranca(x, { mostrarPago: true })).join('') : '';
+        $('#cb-lista').innerHTML = qtd ? sec('Em atraso (' + ra.quantidade + ' · ' + moeda(ra.total || 0) + ')', ra.parcelas) + sec('Vence hoje (' + r.quantidade + ' · ' + moeda(r.total || 0) + ')', r.parcelas)
+          : '<div class="vazio">Nada vence hoje e nenhuma parcela em atraso.</div>';
+        return;
+      }
       const r = await GET('/parcelas?' + p);
       $('#cb-resumo').textContent = r.quantidade + (r.quantidade === 1 ? ' parcela · ' : ' parcelas · ') + moeda(r.total);
       const vazio = { hoje: 'Nada vence hoje.', amanha: 'Nada vence amanhã.', atrasadas: 'Nenhuma parcela em atraso.', pagas: 'Nenhuma parcela paga encontrada.' }[estado.aba] || 'Nenhuma parcela encontrada.';
