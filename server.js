@@ -23,6 +23,8 @@ app.get('/api/publico', (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   res.json({ sistema_nome: c.sistema_nome, suporte_contato: c.suporte_contato, versao: VERSAO_APP });
 });
+// SuperSaaS (painel central): só funciona com a variável HUB_TOKEN definida
+app.use('/api/hub/v1',    require('./hub-connector'));
 app.use('/api/auth',      require('./rotas-auth'));
 app.use('/api/super',     require('./rotas-super'));
 app.use('/api/clientes',  require('./rotas-clientes'));
