@@ -59,11 +59,12 @@ function tabelaAdmins(admins) {
   if (!admins.length) return '<div class="vazio">Nenhum administrador cadastrado.<br><button class="btn" onclick="modalAdmin()">Criar o primeiro</button></div>';
   window.__adm = Object.fromEntries(admins.map(a => [a.id, a]));
   return `<div class="tabela-wrap"><table class="tabela">
-    <tr><th>Administrador</th><th class="dir">Clientes</th><th class="dir">Registros</th><th>Status</th><th>Acesso</th><th>Último acesso</th><th>Ações</th></tr>
+    <tr><th>Administrador</th><th class="dir">Clientes</th><th class="dir">Registros</th><th class="dir">Logins</th><th>Status</th><th>Acesso</th><th>Último acesso</th><th>Ações</th></tr>
     ${admins.map(a => `<tr>
-      <td><a href="#/super/admin/${a.id}" class="forte" style="text-decoration:none">${esc(a.nome)}</a><div class="muted" style="font-size:12px">${esc(a.email || a.usuario || '')}</div></td>
+      <td><a href="#/super/admin/${a.id}" class="forte" style="text-decoration:none">${esc(a.nome)}</a><div class="muted" style="font-size:12px">${esc(a.email || a.usuario || '')}</div>${a.criado_por_nome ? '<div class="muted" style="font-size:12px">Criado por ' + esc(a.criado_por_nome) + '</div>' : ''}</td>
       <td class="dir">${a.clientes}${a.limite_clientes != null ? '<span class="muted">/' + a.limite_clientes + '</span>' : ''}</td>
       <td class="dir">${a.registros}${a.limite_registros != null ? '<span class="muted">/' + a.limite_registros + '</span>' : ''}</td>
+      <td class="dir">${a.pode_criar_logins ? a.logins_criados + '<span class="muted">/' + (a.limite_logins != null ? a.limite_logins : '∞') + '</span>' : (a.logins_criados ? a.logins_criados : '<span class="muted">—</span>')}</td>
       <td>${seloAtivo(a)}</td>
       <td style="white-space:nowrap">${seloPlano(a)}</td>
       <td style="white-space:nowrap">${a.ultimo_acesso ? dataHora(a.ultimo_acesso) : '<span class="muted">Nunca entrou</span>'}</td>
@@ -93,14 +94,21 @@ function modalAdmin(a) {
         <div class="campo"><label>Limite de registros</label><input class="entrada" name="limite_registros" type="number" min="0" placeholder="Sem limite" value="${a.limite_registros ?? ''}"></div>
         <div class="campo"><label>Acesso válido até</label><input class="entrada" name="acesso_ate" type="date" value="${esc(a.acesso_ate || '')}"><small>Vazio = sem vencimento.</small></div>
         <div class="campo"><label>Status</label><select class="entrada" name="ativo"><option value="1" ${a.ativo ? 'selected' : ''}>Ativo</option><option value="0" ${a.ativo ? '' : 'selected'}>Bloqueado</option></select></div></div>
+      <span class="rotulo">Criar logins para outras pessoas</span>
+      <label class="check"><input type="checkbox" id="ad-pl" ${a.pode_criar_logins ? 'checked' : ''}> Pode criar logins do painel para outras pessoas</label>
+      <div class="linha-campos" id="ad-ll"><div class="campo"><label>Limite de logins</label><input class="entrada" name="limite_logins" type="number" min="0" placeholder="Sem limite" value="${a.limite_logins ?? ''}"><small>${novo ? 'Vazio = sem limite.' : 'Já criou ' + (a.logins_criados || 0) + '. Vazio = sem limite.'}</small></div><div></div></div>
       <span class="rotulo">Permissões</span>
       <div class="linha-campos" id="ad-perm">${Object.entries(PERM_NOMES).map(([k, v]) => `<label class="check"><input type="checkbox" data-perm="${k}" ${a.permissoes && a.permissoes[k] ? 'checked' : ''}> ${v}</label>`).join('')}</div>
       <div class="campo mt"><label>Observações</label><textarea class="entrada" name="observacoes" rows="2">${esc(a.observacoes)}</textarea></div>`,
     rodape: '<button class="btn btn-claro" data-fechar>Voltar</button><button class="btn" id="ad-ok">' + (novo ? 'Criar administrador' : 'Salvar alterações') + '</button>',
   });
+  const pl = m.querySelector('#ad-pl'), ll = m.querySelector('#ad-ll');
+  const verLimite = () => { ll.hidden = !pl.checked; };
+  pl.onchange = verLimite; verLimite();
   m.querySelector('#ad-ok').onclick = async () => {
     const d = formDados(m);
     d.ativo = d.ativo === '1';
+    d.pode_criar_logins = pl.checked;
     d.permissoes = {};
     m.querySelectorAll('[data-perm]').forEach(c => { d.permissoes[c.dataset.perm] = c.checked; });
     try {
@@ -159,7 +167,7 @@ Super.admin = async (el, id) => {
   const a = await GET('/super/admins/' + id);
   window.__adm = { [a.id]: a };
   el.innerHTML = `<button class="voltar" onclick="location.hash='#/super/admins'">${I.voltar} Administradores</button>
-    <div class="topo"><div><h1>${esc(a.nome)}</h1><div class="contato"><span>${esc(a.email || '')}</span>${a.usuario ? '<span>Usuário: ' + esc(a.usuario) + '</span>' : ''}${a.telefone ? '<span>' + esc(a.telefone) + '</span>' : ''}${seloAtivo(a)}${seloPlano(a)}</div></div>
+    <div class="topo"><div><h1>${esc(a.nome)}</h1>${a.criado_por ? '<p style="margin:2px 0 6px">Login criado por <a href="#/super/admin/' + a.criado_por + '">' + esc(a.criado_por_nome || 'administrador') + '</a></p>' : ''}<div class="contato"><span>${esc(a.email || '')}</span>${a.usuario ? '<span>Usuário: ' + esc(a.usuario) + '</span>' : ''}${a.telefone ? '<span>' + esc(a.telefone) + '</span>' : ''}${seloAtivo(a)}${seloPlano(a)}</div></div>
       <div class="acoes"><button class="btn btn-verde" onclick="renovarAdmin(${a.id})">Renovar acesso</button><button class="btn btn-claro" onclick="modalAdmin(window.__adm[${a.id}])">Editar</button>
       <button class="btn ${a.ativo ? 'btn-perigo' : 'btn-verde'}" onclick="alternarAdmin(${a.id}, ${a.ativo ? 0 : 1})">${a.ativo ? 'Bloquear' : 'Ativar'}</button>
       <button class="btn btn-claro" onclick="redefinirSenha(${a.id})">Redefinir senha</button>
@@ -172,6 +180,14 @@ Super.admin = async (el, id) => {
     </div>
     <div class="painel mt"><span class="rotulo">Permissões</span><div class="chips" style="margin-top:8px">${Object.entries(PERM_NOMES).map(([k, v]) => `<span class="selo ${a.permissoes[k] ? 's-pago' : 's-cancelado'}">${v}</span>`).join('')}</div>
       ${a.observacoes ? '<p class="muted">' + esc(a.observacoes) + '</p>' : ''}<p class="muted" style="margin-bottom:0">Criado em ${dataHora(a.criado_em)} · último acesso ${a.ultimo_acesso ? dataHora(a.ultimo_acesso) : 'nunca'}</p></div>
+    ${a.pode_criar_logins || a.logins.length ? `<div class="painel mt"><div class="painel-topo"><h2>Logins criados por ele</h2>
+        <span class="selo ${a.pode_criar_logins ? 's-pago' : 's-cancelado'}">${a.pode_criar_logins ? 'Liberado · ' + a.logins_criados + ' de ' + (a.limite_logins != null ? a.limite_logins : 'sem limite') : 'Não pode criar mais'}</span></div>
+      ${a.logins.length ? `<div class="tabela-wrap"><table class="tabela"><tr><th>Login</th><th class="dir">Clientes</th><th>Status</th><th>Acesso</th><th>Último acesso</th><th></th></tr>
+        ${a.logins.map(f => `<tr><td><a href="#/super/admin/${f.id}" class="forte" style="text-decoration:none">${esc(f.nome)}</a><div class="muted" style="font-size:12px">${esc(f.email || f.usuario || '')}</div></td>
+          <td class="dir">${f.clientes}</td><td>${seloAtivo(f)}</td><td style="white-space:nowrap">${seloPlano(f)}</td>
+          <td style="white-space:nowrap">${f.ultimo_acesso ? dataHora(f.ultimo_acesso) : '<span class="muted">Nunca entrou</span>'}</td>
+          <td><a class="btn btn-p btn-claro" href="#/super/admin/${f.id}">Ver</a></td></tr>`).join('')}</table></div>` : '<div class="vazio">Ainda não criou nenhum login.</div>'}
+      <p class="muted" style="margin-bottom:0;font-size:13px">Para mudar a liberação ou o limite, toque em Editar.</p></div>` : ''}
     <div class="grade grade-2 mt">
       <div class="painel"><h2 style="margin-bottom:8px">Últimos pagamentos</h2>${a.movimentos.length ? `<div class="tabela-wrap"><table class="tabela"><tr><th>Data</th><th>Cliente</th><th class="dir">Valor</th></tr>
         ${a.movimentos.map(m => `<tr><td>${dataBR(m.data_pagamento)}</td><td>${esc(m.cliente)}<div class="muted" style="font-size:12px">${esc(m.descricao)} · parc. ${m.numero} · ${esc(m.forma)}</div></td><td class="dir forte">${moeda(m.valor)}</td></tr>`).join('')}</table></div>` : '<div class="vazio">Nenhum pagamento ainda.</div>'}</div>
@@ -192,6 +208,9 @@ const ACOES_AUDIT = {
   financeiro_zerado: 'Extra zerado', financeiro_zerar_desfeito: 'Zerar o Extra desfeito', lancamento_criado: 'Lançamento financeiro criado', lancamento_editado: 'Lançamento financeiro editado', lancamento_excluido: 'Lançamento financeiro excluído',
   backup_criado: 'Backup criado', backup_baixado: 'Backup baixado', backup_exportado: 'Backup exportado',
   backup_telegram: 'Backup enviado ao Telegram', backup_importado: 'Backup importado', telegram_configurado: 'Telegram configurado',
+  admin_logins: 'Liberação de logins alterada', login_criado: 'Login criado (pelo administrador)', login_editado: 'Login editado (pelo administrador)',
+  login_bloqueado: 'Login bloqueado (pelo administrador)', login_ativado: 'Login ativado (pelo administrador)', login_senha: 'Senha de login redefinida (pelo administrador)',
+  login_excluido: 'Login excluído (pelo administrador)',
 };
 
 function resumoDetalhes(det) {

@@ -1344,3 +1344,87 @@ Admin.financeiro = async el => {
   el.querySelectorAll('#fn-filtro button').forEach(b => b.onclick = () => { est.filtro = b.dataset.f; el.querySelectorAll('#fn-filtro button').forEach(x => x.classList.toggle('sel', x === b)); desenharLista(); });
   await carregar();
 };
+
+/* ── Acessos: logins que este administrador cria para outras pessoas ──
+   Só aparece quando o Super Admin libera "Pode criar logins". Cada login é um painel próprio. */
+function modalAcesso(a, aoSalvar) {
+  const novo = !a;
+  a = a || { ativo: 1, permissoes: Object.fromEntries(Object.keys(PERM_NOMES).map(k => [k, true])) };
+  const m = abrirModal({
+    titulo: novo ? 'Novo login' : 'Editar login', largo: true,
+    subtitulo: novo ? 'A pessoa terá um painel próprio, com os clientes e registros dela.' : '',
+    corpo: `<div class="linha-campos">
+        <div class="campo"><label>Nome *</label><input class="entrada" name="nome" value="${esc(a.nome)}"></div>
+        <div class="campo"><label>Telefone</label><input class="entrada" name="telefone" inputmode="tel" value="${esc(a.telefone)}"></div></div>
+      <div class="linha-campos">
+        <div class="campo"><label>E-mail</label><input class="entrada" name="email" type="email" value="${esc(a.email)}"></div>
+        <div class="campo"><label>Usuário</label><input class="entrada" name="usuario" autocapitalize="off" value="${esc(a.usuario)}"><small>Pode entrar com o e-mail ou com o usuário.</small></div></div>
+      ${novo ? '<div class="campo"><label>Senha *</label><input class="entrada" name="senha" type="text" autocomplete="off"><small>Mínimo de 6 caracteres. Passe para a pessoa.</small></div>' : ''}
+      <div class="linha-campos">
+        <div class="campo"><label>Limite de clientes</label><input class="entrada" name="limite_clientes" type="number" min="0" placeholder="Sem limite" value="${a.limite_clientes ?? ''}"></div>
+        <div class="campo"><label>Limite de registros</label><input class="entrada" name="limite_registros" type="number" min="0" placeholder="Sem limite" value="${a.limite_registros ?? ''}"></div>
+        <div class="campo"><label>Acesso válido até</label><input class="entrada" name="acesso_ate" type="date" value="${esc(a.acesso_ate || '')}"><small>Vazio = sem vencimento.</small></div>
+        <div class="campo"><label>Status</label><select class="entrada" name="ativo"><option value="1" ${a.ativo ? 'selected' : ''}>Ativo</option><option value="0" ${a.ativo ? '' : 'selected'}>Bloqueado</option></select></div></div>
+      <span class="rotulo">Permissões</span>
+      <div class="linha-campos">${Object.entries(PERM_NOMES).map(([k, v]) => `<label class="check"><input type="checkbox" data-perm="${k}" ${a.permissoes && a.permissoes[k] ? 'checked' : ''}> ${v}</label>`).join('')}</div>
+      <div class="campo mt"><label>Observações</label><textarea class="entrada" name="observacoes" rows="2">${esc(a.observacoes)}</textarea></div>`,
+    rodape: '<button class="btn btn-claro" data-fechar>Voltar</button><button class="btn" id="ac-ok">' + (novo ? 'Criar login' : 'Salvar alterações') + '</button>',
+  });
+  m.querySelector('#ac-ok').onclick = async e => {
+    const d = formDados(m);
+    d.ativo = d.ativo === '1';
+    d.permissoes = {};
+    m.querySelectorAll('[data-perm]').forEach(c => { d.permissoes[c.dataset.perm] = c.checked; });
+    e.currentTarget.disabled = true;
+    try {
+      if (novo) await POST('/acessos', d); else await PUT('/acessos/' + a.id, d);
+      fecharModal(); toast(novo ? 'Login criado. Passe o usuário e a senha para a pessoa.' : 'Alterações salvas.', 'ok'); aoSalvar();
+    } catch (err) { falha(err); e.currentTarget.disabled = false; }
+  };
+}
+
+Admin.acessos = async el => {
+  carregando(el);
+  const d = await GET('/acessos');
+  const cheio = d.limite != null && d.usados >= d.limite;
+  window.__ac = Object.fromEntries(d.lista.map(a => [a.id, a]));
+  el.innerHTML = `<div class="topo"><div><h1>Acessos</h1><p>Logins que você criou para outras pessoas usarem o sistema</p></div>
+      <button class="btn" id="ac-novo" ${cheio ? 'disabled title="Limite atingido"' : ''}>${I.mais} Novo login</button></div>
+    <div class="grade grade-4">
+      <div class="indicador"><span>Logins criados</span><strong>${d.usados}${d.limite != null ? ' / ' + d.limite : ''}</strong><small>${d.limite != null ? 'Limite liberado: ' + d.limite : 'Sem limite'}</small></div>
+      <div class="indicador"><span>Ativos</span><strong>${d.lista.filter(a => a.ativo).length}</strong></div>
+      <div class="indicador ${d.limite != null && cheio ? 'alerta' : ''}"><span>Disponíveis</span><strong>${d.limite != null ? Math.max(0, d.limite - d.usados) : '∞'}</strong></div>
+    </div>
+    ${cheio ? '<div class="aviso mt">Você usou todos os logins liberados. Logins bloqueados também contam. Para criar mais, fale com o administrador do sistema.</div>' : ''}
+    <div class="painel mt"><div class="lista">${d.lista.length ? d.lista.map(a => `<div class="item">
+        <div style="min-width:0"><div class="item-titulo">${esc(a.nome)}</div>
+          <div class="item-sub"><span>${esc(a.usuario || a.email || '')}</span>${seloAtivo(a)}${seloPlano(a)}
+            <span>${a.clientes}${a.limite_clientes != null ? '/' + a.limite_clientes : ''} cliente(s)</span>
+            <span>${a.ultimo_acesso ? 'Entrou ' + dataHora(a.ultimo_acesso) : 'Nunca entrou'}</span></div></div>
+        <div class="item-acoes">
+          <button class="btn btn-p btn-claro" data-ed="${a.id}">Editar</button>
+          <button class="btn btn-p ${a.ativo ? 'btn-perigo' : 'btn-verde'}" data-st="${a.id}">${a.ativo ? 'Bloquear' : 'Ativar'}</button>
+          <button class="btn btn-p btn-claro" data-se="${a.id}">Senha</button>
+          ${a.clientes ? '' : `<button class="btn btn-p btn-claro" data-ex="${a.id}">Excluir</button>`}
+        </div></div>`).join('')
+      : `<div class="vazio">Você ainda não criou nenhum login.${cheio ? '' : '<br><button class="btn" onclick="document.getElementById(\'ac-novo\').click()">Criar o primeiro</button>'}</div>`}</div></div>`;
+  const $ = s => el.querySelector(s);
+  const recarregar = () => Admin.acessos(el);
+  $('#ac-novo').onclick = () => modalAcesso(null, recarregar);
+  el.querySelectorAll('[data-ed]').forEach(b => b.onclick = () => modalAcesso(window.__ac[b.dataset.ed], recarregar));
+  el.querySelectorAll('[data-st]').forEach(b => b.onclick = async () => {
+    const a = window.__ac[b.dataset.st];
+    if (a.ativo && !await confirmar('Bloquear login', 'Bloquear <b>' + esc(a.nome) + '</b>? A pessoa sai do sistema na hora e não consegue entrar até ser ativada.', 'Bloquear', true)) return;
+    try { await POST('/acessos/' + a.id + '/status', { ativo: a.ativo ? 0 : 1 }); toast(a.ativo ? 'Login bloqueado.' : 'Login ativado.', 'ok'); recarregar(); } catch (e) { falha(e); }
+  });
+  el.querySelectorAll('[data-se]').forEach(b => b.onclick = async () => {
+    const s = await pedirTexto('Redefinir senha', 'Nova senha (mínimo 6 caracteres)', 'Redefinir');
+    if (!s) return;
+    try { await POST('/acessos/' + b.dataset.se + '/senha', { senha: s }); toast('Senha redefinida. Passe a nova senha para a pessoa.', 'ok'); } catch (e) { falha(e); }
+  });
+  el.querySelectorAll('[data-ex]').forEach(b => b.onclick = async () => {
+    const a = window.__ac[b.dataset.ex];
+    if (!await confirmar('Excluir login', 'Excluir o login de <b>' + esc(a.nome) + '</b>? Ele ainda não tem clientes, então nada se perde. A vaga fica livre de novo.', 'Excluir', true)) return;
+    try { await DEL('/acessos/' + a.id); toast('Login excluído.', 'ok'); recarregar(); } catch (e) { falha(e); }
+  });
+};

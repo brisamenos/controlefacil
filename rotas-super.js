@@ -27,6 +27,9 @@ function resumoAdmins() {
   return db.prepare(`
     SELECT u.id, u.nome, u.email, u.usuario, u.telefone, u.ativo, u.permissoes, u.limite_clientes, u.limite_registros,
            u.observacoes, u.acesso_ate, u.ultimo_acesso, u.criado_em,
+           u.pode_criar_logins, u.limite_logins, u.criado_por,
+           (SELECT p.nome FROM users p WHERE p.id = u.criado_por) AS criado_por_nome,
+           (SELECT COUNT(*) FROM users f WHERE f.criado_por = u.id) AS logins_criados,
            (SELECT COUNT(*) FROM clients c WHERE c.admin_id = u.id) AS clientes,
            (SELECT COUNT(*) FROM records r WHERE r.admin_id = u.id AND r.status <> 'cancelado') AS registros,
            (SELECT COALESCE(SUM(total),0) FROM records r WHERE r.admin_id = u.id AND r.status <> 'cancelado') AS movimentado,
@@ -80,12 +83,13 @@ router.post('/admins', (req, res) => {
   const e = validarAdmin(b);
   if (e) return res.status(400).json({ erro: e });
   if (String(b.senha || '').length < 6) return res.status(400).json({ erro: 'A senha precisa ter pelo menos 6 caracteres.' });
-  const info = db.prepare(`INSERT INTO users (role, nome, email, usuario, telefone, senha_hash, ativo, permissoes, limite_clientes, limite_registros, observacoes, acesso_ate)
-                           VALUES ('admin', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+  const info = db.prepare(`INSERT INTO users (role, nome, email, usuario, telefone, senha_hash, ativo, permissoes, limite_clientes, limite_registros, observacoes, acesso_ate, pode_criar_logins, limite_logins)
+                           VALUES ('admin', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
     .run(String(b.nome).trim(), String(b.email || '').trim().toLowerCase() || null, String(b.usuario || '').trim().toLowerCase() || null,
          b.telefone || null, bcrypt.hashSync(String(b.senha), 10), b.ativo === false || b.ativo === 0 ? 0 : 1,
          JSON.stringify(A.lerPermissoes(JSON.stringify(b.permissoes || {}))),
-         intOuNull(b.limite_clientes), intOuNull(b.limite_registros), b.observacoes || null, dataOuNull(b.acesso_ate));
+         intOuNull(b.limite_clientes), intOuNull(b.limite_registros), b.observacoes || null, dataOuNull(b.acesso_ate),
+         b.pode_criar_logins ? 1 : 0, intOuNull(b.limite_logins));
   garantirModelos(info.lastInsertRowid);
   auditar(req, 'admin_criado', 'users', info.lastInsertRowid, { nome: b.nome, email: b.email, usuario: b.usuario }, info.lastInsertRowid);
   res.json({ id: info.lastInsertRowid });
@@ -103,7 +107,11 @@ router.get('/admins/:id', (req, res) => {
     FROM records r JOIN clients c ON c.id = r.client_id WHERE r.admin_id = ? ORDER BY r.criado_em DESC LIMIT 30`).all(a.id);
   const pendente = db.prepare(`SELECT COALESCE(SUM(i.valor - i.valor_pago),0) v FROM installments i JOIN records r ON r.id = i.record_id AND r.status='ativo'
                                WHERE i.admin_id = ? AND i.status IN ('pendente','parcial')`).get(a.id).v;
-  res.json({ ...a, pendente, movimentos, registros_lista: registros });
+  const logins = db.prepare(`
+    SELECT u.id, u.nome, u.email, u.usuario, u.ativo, u.acesso_ate, u.ultimo_acesso, u.criado_em,
+           (SELECT COUNT(*) FROM clients c WHERE c.admin_id = u.id) AS clientes
+    FROM users u WHERE u.criado_por = ? ORDER BY u.nome`).all(a.id);
+  res.json({ ...a, pendente, movimentos, registros_lista: registros, logins });
 });
 
 router.put('/admins/:id', (req, res) => {
@@ -115,12 +123,16 @@ router.put('/admins/:id', (req, res) => {
   if (e) return res.status(400).json({ erro: e });
   const ativo = b.ativo === false || b.ativo === 0 ? 0 : 1;
   const acesso = 'acesso_ate' in b ? dataOuNull(b.acesso_ate) : atual.acesso_ate;
-  db.prepare(`UPDATE users SET nome=?, email=?, usuario=?, telefone=?, ativo=?, permissoes=?, limite_clientes=?, limite_registros=?, observacoes=?, acesso_ate=?, atualizado_em=? WHERE id=?`)
+  const podeLogins = 'pode_criar_logins' in b ? (b.pode_criar_logins ? 1 : 0) : (atual.pode_criar_logins || 0);
+  const limLogins = 'limite_logins' in b ? intOuNull(b.limite_logins) : atual.limite_logins;
+  db.prepare(`UPDATE users SET nome=?, email=?, usuario=?, telefone=?, ativo=?, permissoes=?, limite_clientes=?, limite_registros=?, observacoes=?, acesso_ate=?, pode_criar_logins=?, limite_logins=?, atualizado_em=? WHERE id=?`)
     .run(String(b.nome).trim(), String(b.email || '').trim().toLowerCase() || null, String(b.usuario || '').trim().toLowerCase() || null,
          b.telefone || null, ativo, JSON.stringify(A.lerPermissoes(JSON.stringify(b.permissoes || {}))),
-         intOuNull(b.limite_clientes), intOuNull(b.limite_registros), b.observacoes || null, acesso, new Date().toISOString(), id);
+         intOuNull(b.limite_clientes), intOuNull(b.limite_registros), b.observacoes || null, acesso, podeLogins, limLogins, new Date().toISOString(), id);
   if (!ativo) A.encerrarSessoes(id);
   auditar(req, 'admin_editado', 'users', id, { antes: { nome: atual.nome, ativo: atual.ativo, acesso_ate: atual.acesso_ate }, depois: { nome: b.nome, ativo, acesso_ate: acesso } }, id);
+  if (podeLogins !== (atual.pode_criar_logins || 0) || limLogins !== atual.limite_logins)
+    auditar(req, 'admin_logins', 'users', id, { nome: b.nome, pode_criar_logins: !!podeLogins, limite_logins: limLogins }, id);
   res.json({ ok: true });
 });
 
@@ -171,6 +183,7 @@ router.delete('/admins/:id', (req, res) => {
   const a = db.prepare(`SELECT nome FROM users WHERE id = ? AND role = 'admin'`).get(id);
   if (!a) return res.status(404).json({ erro: 'Administrador não encontrado.' });
   if (String(req.body.confirmar || '') !== 'EXCLUIR') return res.status(400).json({ erro: 'Digite EXCLUIR para confirmar.' });
+  db.prepare('UPDATE users SET criado_por = NULL WHERE criado_por = ?').run(id); // os logins que ele criou continuam existindo
   db.prepare('DELETE FROM users WHERE id = ?').run(id);
   auditar(req, 'admin_excluido', 'users', id, { nome: a.nome }, null);
   res.json({ ok: true });

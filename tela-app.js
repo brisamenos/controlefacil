@@ -13,6 +13,7 @@ const MENU_ADMIN = [
   { h: '#/calendario', t: 'Calendário', i: 'cal' },
   { h: '#/financeiro', t: 'Financeiro', i: 'fin', perm: 'financeiro' },
   { h: '#/relatorios', t: 'Relatórios', i: 'rel', perm: 'relatorios' },
+  { h: '#/acessos', t: 'Acessos', i: 'admins', logins: true },
   { h: '#/config', t: 'Configurações', i: 'config' },
 ];
 const MENU_SUPER = [
@@ -26,7 +27,7 @@ const MENU_SUPER = [
 function menuVisivel() {
   const u = Sessao.usuario;
   if (u.role === 'superadmin') return MENU_SUPER;
-  return MENU_ADMIN.filter(m => !m.perm || pode(m.perm));
+  return MENU_ADMIN.filter(m => (!m.perm || pode(m.perm)) && (!m.logins || u.pode_criar_logins));
 }
 
 function desenharEstrutura() {
@@ -93,6 +94,7 @@ async function rotear() {
     'inicio': () => Admin.inicio(el), 'cobrancas': () => Admin.cobrancas(el), 'clientes': () => Admin.clientes(el),
     'cliente': () => Admin.cliente(el, partes[1]), 'novo': () => Admin.novo(el), 'calendario': () => Admin.calendario(el),
     'relatorios': () => Admin.relatorios(el), 'financeiro': () => Admin.financeiro(el), 'config': () => Admin.config(el),
+    'acessos': () => Admin.acessos(el),
   };
   const chave = sup ? partes.slice(0, partes[1] === 'admin' ? 2 : 2).join('/').replace(/^super\/?$/, 'super') : partes[0];
   const fn = rotas[chave] || rotas[sup ? 'super' : 'inicio'];
@@ -177,7 +179,7 @@ async function iniciar() {
   if (Sessao.token) {
     try {
       const me = await GET('/auth/me');
-      Sessao.atualizarUsuario({ id: me.id, nome: me.nome, role: me.role, permissoes: me.permissoes, acesso_ate: me.acesso_ate || null });
+      Sessao.atualizarUsuario({ id: me.id, nome: me.nome, role: me.role, permissoes: me.permissoes, acesso_ate: me.acesso_ate || null, pode_criar_logins: !!me.pode_criar_logins });
       avisoPlano();
     } catch (e) { if (!Sessao.token) return telaLogin(); }
   }

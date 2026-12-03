@@ -187,6 +187,10 @@ db.exec(ESQUEMA);
 function garantirColunas() {
   const tem = (t, c) => db.prepare(`PRAGMA table_info(${t})`).all().some(x => x.name === c);
   if (!tem('users', 'acesso_ate')) db.exec(`ALTER TABLE users ADD COLUMN acesso_ate TEXT`); // último dia de acesso (AAAA-MM-DD); vazio = sem vencimento
+  // Logins criados por um administrador (liberado pelo Super Admin, com limite)
+  if (!tem('users', 'pode_criar_logins')) db.exec(`ALTER TABLE users ADD COLUMN pode_criar_logins INTEGER NOT NULL DEFAULT 0`);
+  if (!tem('users', 'limite_logins')) db.exec(`ALTER TABLE users ADD COLUMN limite_logins INTEGER`); // vazio = sem limite
+  if (!tem('users', 'criado_por')) db.exec(`ALTER TABLE users ADD COLUMN criado_por INTEGER`);       // id do administrador que criou este login
 }
 garantirColunas();
 

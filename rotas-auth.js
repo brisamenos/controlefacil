@@ -28,7 +28,7 @@ router.post('/login', (req, res) => {
   const sessao = A.criarSessao(u.id, !!req.body.lembrar, req);
   req.user = u;
   auditar(req, 'login', 'users', u.id, null, u.role === 'admin' ? u.id : null);
-  res.json({ ...sessao, usuario: { id: u.id, nome: u.nome, role: u.role, permissoes: A.lerPermissoes(u.permissoes), acesso_ate: u.acesso_ate || null } });
+  res.json({ ...sessao, usuario: { id: u.id, nome: u.nome, role: u.role, permissoes: A.lerPermissoes(u.permissoes), acesso_ate: u.acesso_ate || null, pode_criar_logins: !!u.pode_criar_logins } });
 });
 
 router.post('/esqueci', (req, res) => {
@@ -47,8 +47,8 @@ router.post('/esqueci', (req, res) => {
 router.use(A.autenticar);
 
 router.get('/me', (req, res) => {
-  const { id, nome, role, email, usuario, telefone, permissoes, acesso_ate } = req.user;
-  res.json({ id, nome, role, email, usuario, telefone, permissoes, acesso_ate: acesso_ate || null });
+  const { id, nome, role, email, usuario, telefone, permissoes, acesso_ate, pode_criar_logins } = req.user;
+  res.json({ id, nome, role, email, usuario, telefone, permissoes, acesso_ate: acesso_ate || null, pode_criar_logins: !!pode_criar_logins });
 });
 
 router.post('/logout', (req, res) => {
